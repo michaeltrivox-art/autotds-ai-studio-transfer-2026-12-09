@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+dist
+coverage
+.autotds-private-data
+1234
+FULL_PROJECT_CODE.txt
+public/assets/aistudio/*.zip
+**/login-credentials.json
+**/rbac-store.json
+**/rbac-audit.json
+**/workspace-db*.json
+**/workspace-library-vault.json

@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "TdsDocument": {
+      "title": "Technical Data Sheet",
+      "description": "Stores Technical Data Sheet documents with all sheets, rows, columns, images and settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string" },
+        "version": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "userId": { "type": "string" },
+        "isDeleted": { "type": "boolean" },
+        "ownerId": { "type": "string" }
+      },
+      "required": ["id", "title"]
+    },
+    "Material": {
+      "title": "Raw Material",
+      "description": "Stores raw materials imported from Excel / Master Database",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "supplier": { "type": "string" }
+      },
+      "required": ["id", "code", "name"]
+    },
+    "BodyPart": {
+      "title": "Body Part",
+      "description": "Stores standard body parts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "Process": {
+      "title": "Standard Process",
+      "description": "Stores standard processes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Stores system audit logs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "action": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "userEmail": { "type": "string" }
+      },
+      "required": ["id", "action", "timestamp", "userEmail"]
+    },
+    "Customer": {
+      "title": "Customer Brand",
+      "description": "Stores customer brands",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "Category": {
+      "title": "Material Category",
+      "description": "Stores material categories",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "User": {
+      "title": "App User",
+      "description": "Stores user profiles with roles, credentials, status and permissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string" },
+        "password": { "type": "string" },
+        "pin": { "type": "string" }
+      },
+      "required": ["uid", "username", "role", "status"]
+    },
+    "Banner": {
+      "title": "Banner Notice",
+      "description": "Stores administrator system notices and alerts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "text": { "type": "string" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "text", "active"]
+    },
+    "Setting": {
+      "title": "System Settings",
+      "description": "Stores global app configurations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" }
+      },
+      "required": ["id"]
+    },
+    "Backup": {
+      "title": "System Snapshot",
+      "description": "Stores automatic snapshots for disaster recovery",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" }
+      },
+      "required": ["id"]
+    },
+    "Revision": {
+      "title": "TDS Revision",
+      "description": "Immutable archived revision of a Technical Data Sheet for version history and rollback",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 200 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "document": { "type": "object" }
+      },
+      "required": ["id", "documentId", "timestamp", "action", "document"]
+    },
+    "TdsAsset": {
+      "title": "TDS Image Asset",
+      "description": "Offloaded high-resolution TDS artwork or gallery image stored under a TDS document",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["artwork", "image"] },
+        "imageId": { "type": "string", "maxLength": 128 },
+        "dataUrl": { "type": "string", "maxLength": 850000 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["assetId", "kind", "dataUrl"]
+    }
+  },
+  "firestore": {
+    "/tdsDocuments/{docId}": {
+      "schema": "TdsDocument",
+      "description": "All active and soft-deleted Technical Data Sheets"
+    },
+    "/tdsDocuments/{docId}/assets/{assetId}": {
+      "schema": "TdsAsset",
+      "description": "Chunked image and artwork assets for a Technical Data Sheet"
+    },
+    "/tdsRevisions/{revId}": {
+      "schema": "Revision",
+      "description": "Immutable historical revisions of Technical Data Sheets"
+    },
+    "/materials/{matId}": {
+      "schema": "Material",
+      "description": "Raw materials master list"
+    },
+    "/bodyParts/{partId}": {
+      "schema": "BodyPart",
+      "description": "Body parts master list"
+    },
+    "/processes/{procId}": {
+      "schema": "Process",
+      "description": "Standard processes list"
+    },
+    "/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Write-only immutable system logs"
+    },
+    "/customers/{custId}": {
+      "schema": "Customer",
+      "description": "Customer brands directory"
+    },
+    "/categories/{catId}": {
+      "schema": "Category",
+      "description": "Material categories list"
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User login accounts and profiles with RBAC configuration"
+    },
+    "/banners/{bannerId}": {
+      "schema": "Banner",
+      "description": "Global notices"
+    },
+    "/settings/{setId}": {
+      "schema": "Setting",
+      "description": "Global configuration parameters"
+    },
+    "/backups/{backupId}": {
+      "schema": "Backup",
+      "description": "Backup recovery state snapshots"
+    }
+  }
+}

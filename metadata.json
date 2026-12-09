@@ -1,0 +1,6 @@
+{
+  "name": "AutoTDS - Technical Data Sheet & Material Automation",
+  "description": "Automated Technical Data Sheet (TDS) generator with exact industrial styling, artwork screenshot paste, autofill from Material & Body Parts databases, Excel/PDF export, and batch import.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

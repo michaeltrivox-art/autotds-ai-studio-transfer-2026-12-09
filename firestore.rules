@@ -1,0 +1,312 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Deny everything by default)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Identity & Validation Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isUserExist() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // Bootstrapped project owner email + Firestore RBAC admin lookup (both require verified email)
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'intern.spogen@gmail.com' ||
+        (isUserExist() && getUserData().role == 'admin')
+      );
+    }
+
+    function isNotSuspended() {
+      return !isUserExist() || getUserData().status != 'suspended';
+    }
+
+    function hasPermission(permissionName) {
+      return isAdmin() || (
+        isVerifiedUser() && isUserExist() && (
+          getUserData().role == 'admin' ||
+          (getUserData().permissions != null && getUserData().permissions[permissionName] == true)
+        )
+      );
+    }
+
+    function canAccess(moduleName) {
+      return isAdmin() || (
+        isVerifiedUser() && isUserExist() && (
+          getUserData().role == 'admin' ||
+          (moduleName != 'admin' && moduleName != 'settings' &&
+           getUserData().assignedModules != null && getUserData().assignedModules.hasAny([moduleName]))
+        )
+      );
+    }
+
+    // Schema Validation Blueprints (Anti-Update-Gap & Anti-Poisoning)
+    function isValidTdsDocCreate(data) {
+      return (
+        data.keys().hasAll(['id', 'title', 'ownerId']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+        data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        (!data.keys().hasAny(['isDeleted']) || data.isDeleted is bool) &&
+        (!data.keys().hasAny(['description']) || data.description == null || (data.description is string && data.description.size() <= 5000))
+      );
+    }
+
+    function isValidTdsDocUpdate(data, prev) {
+      return (
+        data.keys().hasAll(['id', 'title']) &&
+        data.id is string && data.id == prev.id &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+        (
+          (!prev.keys().hasAny(['ownerId']) && data.ownerId == request.auth.uid) ||
+          (data.keys().hasAny(['ownerId']) && data.ownerId == prev.ownerId)
+        ) &&
+        (!prev.keys().hasAny(['createdAt']) || data.createdAt == prev.createdAt) &&
+        (!data.keys().hasAny(['isDeleted']) || data.isDeleted is bool) &&
+        (!data.keys().hasAny(['description']) || data.description == null || (data.description is string && data.description.size() <= 5000))
+      );
+    }
+
+    function isValidGlobalWorkbook(data) {
+      return (
+        data.keys().hasAll(['sheets', 'updatedAt']) &&
+        data.sheets is list && data.sheets.size() <= 50 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64
+      );
+    }
+
+    function isValidTdsAsset(data) {
+      return (
+        data.keys().hasAll(['assetId', 'kind', 'dataUrl', 'ownerId']) &&
+        data.keys().hasOnly(['assetId', 'kind', 'imageId', 'dataUrl', 'ownerId', 'updatedAt']) &&
+        data.assetId is string && data.assetId.size() > 0 && data.assetId.size() <= 128 &&
+        data.kind in ['artwork', 'image'] &&
+        data.dataUrl is string && data.dataUrl.size() > 0 && data.dataUrl.size() <= 850000 &&
+        data.ownerId is string && data.ownerId == request.auth.uid &&
+        (!data.keys().hasAny(['imageId']) || (data.imageId is string && data.imageId.size() <= 128)) &&
+        (!data.keys().hasAny(['updatedAt']) || (data.updatedAt is string && data.updatedAt.size() <= 64))
+      );
+    }
+
+    function isValidTdsRevision(data) {
+      return (
+        data.keys().hasAll(['id', 'documentId', 'timestamp', 'action', 'document', 'ownerId']) &&
+        data.keys().hasOnly(['id', 'documentId', 'timestamp', 'action', 'document', 'ownerId']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.documentId is string && data.documentId.size() > 0 && data.documentId.size() <= 128 &&
+        data.timestamp is string && data.timestamp.size() > 0 && data.timestamp.size() <= 64 &&
+        data.action is string && data.action.size() > 0 && data.action.size() <= 200 &&
+        data.ownerId is string && data.ownerId == request.auth.uid &&
+        data.document is map
+      );
+    }
+
+    // Collection Matches
+    match /test/{testId} {
+      allow get: if isValidId(testId);
+      allow list: if true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          request.auth.uid == userId &&
+          (!incoming().keys().hasAny(['role', 'permissions', 'assignedModules', 'status']) ||
+           incoming().role == 'user')
+        )
+      );
+      allow update: if isValidId(userId) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          request.auth.uid == userId &&
+          isNotSuspended() &&
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'role', 'permissions', 'assignedModules', 'modulePermissions', 'status'
+          ])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /users_directory/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create, update, delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /customers/{custId} {
+      allow get: if isValidId(custId) && isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow list: if isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow create, update, delete: if isValidId(custId) && (
+        isAdmin() || (isVerifiedUser() && isNotSuspended() && canAccess('materials') && hasPermission('canEdit'))
+      );
+    }
+
+    match /categories/{catId} {
+      allow get: if isValidId(catId) && isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow list: if isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow create, update, delete: if isValidId(catId) && (
+        isAdmin() || (isVerifiedUser() && isNotSuspended() && canAccess('materials') && hasPermission('canEdit'))
+      );
+    }
+
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId) && isSignedIn() && isNotSuspended();
+      allow list: if isSignedIn() && isNotSuspended();
+      allow create, update, delete: if isValidId(bannerId) && isAdmin();
+    }
+
+    match /settings/{setId} {
+      allow get: if isValidId(setId) && isSignedIn() && isNotSuspended() && canAccess('settings');
+      allow list: if isSignedIn() && isNotSuspended() && canAccess('settings');
+      allow create, update, delete: if isValidId(setId) && isAdmin();
+    }
+
+    match /backups/{backupId} {
+      allow get: if isValidId(backupId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(backupId) && isAdmin();
+    }
+
+    match /materials/{matId} {
+      allow get: if isValidId(matId) && isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow list: if isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow create, update, delete: if isValidId(matId) && (
+        isAdmin() || (isVerifiedUser() && isNotSuspended() && canAccess('materials') && hasPermission('canEdit'))
+      );
+    }
+
+    match /bodyParts/{partId} {
+      allow get: if isValidId(partId) && isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow list: if isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow create, update, delete: if isValidId(partId) && (
+        isAdmin() || (isVerifiedUser() && isNotSuspended() && canAccess('materials') && hasPermission('canEdit'))
+      );
+    }
+
+    match /processes/{procId} {
+      allow get: if isValidId(procId) && isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow list: if isSignedIn() && isNotSuspended() && canAccess('materials');
+      allow create, update, delete: if isValidId(procId) && (
+        isAdmin() || (isVerifiedUser() && isNotSuspended() && canAccess('materials') && hasPermission('canEdit'))
+      );
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isVerifiedUser() && isNotSuspended();
+      allow update, delete: if false; // Audit logs are write-only and immutable
+    }
+
+    match /tdsRevisions/{revId} {
+      allow get: if isValidId(revId) && isVerifiedUser() && isNotSuspended() && (isAdmin() || canAccess('tds') || canAccess('library'));
+      allow list: if isVerifiedUser() && isNotSuspended() && (isAdmin() || canAccess('tds') || canAccess('library'));
+      allow create: if isValidId(revId) && isVerifiedUser() && isNotSuspended() && isValidTdsRevision(incoming()) && (
+        isAdmin() || ((canAccess('tds') || canAccess('library')) && (hasPermission('canAdd') || hasPermission('canEdit')))
+      );
+      allow update, delete: if false; // Version history snapshots are permanently immutable
+    }
+
+    match /tdsDocuments/{docId} {
+      allow get: if isValidId(docId) && isVerifiedUser() && isNotSuspended() && (isAdmin() || canAccess('tds') || canAccess('library'));
+      allow list: if isVerifiedUser() && isNotSuspended() && (isAdmin() || canAccess('tds') || canAccess('library'));
+      allow create: if isValidId(docId) && isVerifiedUser() && isNotSuspended() && (
+        docId == 'active_global_workbook'
+          ? isValidGlobalWorkbook(incoming())
+          : isValidTdsDocCreate(incoming())
+      ) && (
+        isAdmin() || ((canAccess('tds') || canAccess('library')) && hasPermission('canAdd'))
+      );
+      allow update: if isValidId(docId) && isVerifiedUser() && isNotSuspended() && (
+        docId == 'active_global_workbook'
+          ? isValidGlobalWorkbook(incoming())
+          : isValidTdsDocUpdate(incoming(), existing())
+      ) && (
+        isAdmin() || (
+          (canAccess('tds') || canAccess('library')) &&
+          hasPermission('canEdit') && (
+            // Soft delete action
+            (incoming().get('isDeleted', false) == true && existing().get('isDeleted', false) != true && hasPermission('canDelete')) ||
+            // Restore action
+            (incoming().get('isDeleted', false) == false && existing().get('isDeleted', false) == true && hasPermission('canRestore')) ||
+            // Edit action preserving soft-delete state
+            (incoming().get('isDeleted', false) == existing().get('isDeleted', false))
+          )
+        )
+      );
+      allow delete: if isValidId(docId) && isAdmin();
+
+      match /assets/{assetId} {
+        allow get: if isValidId(docId) && isValidId(assetId) && isVerifiedUser() && isNotSuspended() && (isAdmin() || canAccess('tds') || canAccess('library'));
+        allow list: if isValidId(docId) && isVerifiedUser() && isNotSuspended() && (isAdmin() || canAccess('tds') || canAccess('library'));
+        allow create, update: if isValidId(docId) && isValidId(assetId) && isVerifiedUser() && isNotSuspended() && isValidTdsAsset(incoming()) && (
+          isAdmin() || ((canAccess('tds') || canAccess('library')) && (hasPermission('canAdd') || hasPermission('canEdit')))
+        );
+        allow delete: if isValidId(docId) && isValidId(assetId) && isAdmin();
+      }
+    }
+
+    match /digitalDOs/{doId} {
+      allow get: if isValidId(doId) && isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds'));
+      allow list: if isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds'));
+      allow create: if isValidId(doId) && isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds')) && hasPermission('canAdd');
+      allow update: if isValidId(doId) && isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds')) && (
+        isAdmin() ||
+        (hasPermission('canEdit') && incoming().get('isDeleted', false) == existing().get('isDeleted', false)) ||
+        (hasPermission('canDelete') && incoming().get('isDeleted', false) == true && existing().get('isDeleted', false) == false) ||
+        (hasPermission('canRestore') && incoming().get('isDeleted', false) == false && existing().get('isDeleted', false) == true)
+      );
+      allow delete: if isValidId(doId) && (
+        isAdmin() || (isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds')) && hasPermission('canPermanentDelete'))
+      );
+
+      match /images/{imageId} {
+        allow get: if isValidId(doId) && isValidId(imageId) && isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds'));
+        allow list: if isValidId(doId) && isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds'));
+        allow create, update: if isValidId(doId) && isValidId(imageId) && isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds')) && (
+          isAdmin() ||
+          (hasPermission('canEdit') && incoming().dataUrl is string && incoming().dataUrl.size() <= 800000)
+        );
+        allow delete: if isValidId(doId) && isValidId(imageId) && (
+          isAdmin() || (
+            isVerifiedUser() && isNotSuspended() && (canAccess('digitalDO') || canAccess('tds')) &&
+            (hasPermission('canEdit') || hasPermission('canDelete') || hasPermission('canRestore') || hasPermission('canPermanentDelete'))
+          )
+        );
+      }
+    }
+
+  }
+}
